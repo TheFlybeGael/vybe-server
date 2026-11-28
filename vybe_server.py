@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -17,6 +18,20 @@ PORT = int(os.environ.get("PORT", 8000))
 def fmt_sec(seconds: float) -> str:
     s = max(0, int(seconds))
     return f"{s // 60}:{s % 60:02d}"
+
+
+def _prepare_cookiefile(tmp_dir: Path) -> str | None:
+    b64 = os.environ.get("YT_COOKIES_B64", "").strip()
+    if b64:
+        cookie_path = tmp_dir / "cookies.txt"
+        cookie_path.write_bytes(base64.b64decode(b64))
+        return str(cookie_path)
+
+    local_cookies = Path("cookies.txt")
+    if local_cookies.exists() and local_cookies.stat().st_size > 0:
+        return str(local_cookies)
+
+    return None
 
 
 def run_search(query: str, limit: int = 10, base_url: str = "") -> dict:
@@ -71,35 +86,51 @@ def run_download(url: str, video_id: str = "track") -> tuple[Path, Path]:
     tmp_dir = Path(tempfile.mkdtemp(prefix="vybe_render_"))
     safe_vid = "".join(c for c in video_id if c.isalnum() or c in ("-", "_")) or "track"
     out_template = str(tmp_dir / f"%(title).55s [{safe_vid}].%(ext)s")
+    cookiefile = _prepare_cookiefile(tmp_dir)
 
-    options = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",
-        "outtmpl": out_template,
-        "quiet": True,
-        "no_warnings": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android", "web"],
-            }
-        },
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "192",
-            }
-        ],
-    }
+    client_attempts = [
+        ["ios", "android"],
+        ["tv_embedded", "web_creator"],
+        ["android", "web"],
+    ]
 
-    with yt_dlp.YoutubeDL(options) as ydl:
-        ydl.extract_info(url, download=True)
+    last_err: Exception | None = None
+    for clients in client_attempts:
+        options: dict = {
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "outtmpl": out_template,
+            "quiet": True,
+            "no_warnings": True,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": clients,
+                }
+            },
+            "postprocessors": [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "192",
+                }
+            ],
+        }
+        if cookiefile:
+            options["cookiefile"] = cookiefile
 
-    mp3_file = next(tmp_dir.glob("*.mp3"), None)
-    if not mp3_file or not mp3_file.exists() or mp3_file.stat().st_size <= 0:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise FileNotFoundError("O download terminou, mas o MP3 não foi localizado.")
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                ydl.extract_info(url, download=True)
+            mp3_file = next(tmp_dir.glob("*.mp3"), None)
+            if mp3_file and mp3_file.exists() and mp3_file.stat().st_size > 0:
+                return mp3_file, tmp_dir
+        except Exception as exc:
+            last_err = exc
+            for f in tmp_dir.iterdir():
+                if f.name != "cookies.txt":
+                    f.unlink(missing_ok=True)
 
-    return mp3_file, tmp_dir
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    raise last_err or FileNotFoundError("O download terminou, mas o MP3 não foi localizado.")
 
 
 class VybeHandler(BaseHTTPRequestHandler):
