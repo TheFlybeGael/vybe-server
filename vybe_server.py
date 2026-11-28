@@ -73,10 +73,15 @@ def run_download(url: str, video_id: str = "track") -> tuple[Path, Path]:
     out_template = str(tmp_dir / f"%(title).55s [{safe_vid}].%(ext)s")
 
     options = {
-        "format": "bestaudio/best",
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
         "outtmpl": out_template,
         "quiet": True,
         "no_warnings": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android", "web"],
+            }
+        },
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
