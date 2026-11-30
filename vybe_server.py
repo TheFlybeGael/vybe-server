@@ -29,7 +29,10 @@ def run_search(query: str, limit: int = 10, base_url: str = "") -> dict:
     }
 
     with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
+        info = ydl.extract_info(
+            f"ytsearch{limit}:{query}",
+            download=False
+        )
 
     items = []
 
@@ -120,16 +123,15 @@ def run_download(url: str, video_id: str = "track"):
         "outtmpl": out_template,
         "quiet": True,
         "no_warnings": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android", "web"],
+        "retries": 3,
+        "fragment_retries": 3,
+        "postprocessors": [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
             }
-        },
-        "postprocessors": [{
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": "mp3",
-            "preferredquality": "192",
-        }],
+        ],
     }
 
     try:
@@ -175,7 +177,8 @@ class VybeHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, payload: dict):
         raw = json.dumps(
-            payload, ensure_ascii=False
+            payload,
+            ensure_ascii=False
         ).encode("utf-8")
 
         self.send_response(status)
@@ -221,23 +224,21 @@ class VybeHandler(BaseHTTPRequestHandler):
                 self._send_json(200, data)
 
             except Exception as exc:
+                print(f"[SEARCH ERROR] {exc}", flush=True)
                 self._send_json(500, {"error": str(exc)})
 
             return
 
         if parsed.path == "/download":
 
-            # Aceita o formato antigo: /download?id=VIDEO_ID
             video_id = (
                 params.get("video_id")
                 or params.get("id")
                 or ["track"]
             )[0].strip()
 
-            # Aceita também o formato novo: /download?url=...
             url = (params.get("url") or [""])[0].strip()
 
-            # Se recebeu somente o ID, monta a URL do YouTube.
             if not url and video_id != "track":
                 if len(video_id) != 11:
                     self._send_json(400, {
@@ -250,10 +251,11 @@ class VybeHandler(BaseHTTPRequestHandler):
                     + video_id
                 )
 
-            if not url.startswith(
-                ("https://www.youtube.com/", "https://youtube.com/",
-                 "https://youtu.be/")
-            ):
+            if not url.startswith((
+                "https://www.youtube.com/",
+                "https://youtube.com/",
+                "https://youtu.be/"
+            )):
                 self._send_json(400, {
                     "error": "URL inválida."
                 })
@@ -271,14 +273,16 @@ class VybeHandler(BaseHTTPRequestHandler):
 
                 self.send_response(200)
                 self.send_header(
-                    "Content-Type", "audio/mpeg"
+                    "Content-Type",
+                    "audio/mpeg"
                 )
                 self.send_header(
                     "Content-Disposition",
                     f'attachment; filename="{mp3_file.name}"'
                 )
                 self.send_header(
-                    "Content-Length", str(len(data))
+                    "Content-Length",
+                    str(len(data))
                 )
                 self.end_headers()
                 self.wfile.write(data)
@@ -293,7 +297,8 @@ class VybeHandler(BaseHTTPRequestHandler):
             finally:
                 if tmp_dir and tmp_dir.exists():
                     shutil.rmtree(
-                        tmp_dir, ignore_errors=True
+                        tmp_dir,
+                        ignore_errors=True
                     )
 
             return
@@ -312,7 +317,8 @@ class VybeHandler(BaseHTTPRequestHandler):
 
 def main():
     server = ThreadingHTTPServer(
-        (HOST, PORT), VybeHandler
+        (HOST, PORT),
+        VybeHandler
     )
 
     print(
